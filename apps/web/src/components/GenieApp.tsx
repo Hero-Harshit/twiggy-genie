@@ -483,9 +483,11 @@ export function GenieApp() {
       {/* Top Navbar */}
       <header className="flex items-center justify-between border-b border-zinc-800/90 bg-zinc-950/90 px-5 py-3">
         <div className="flex items-center gap-2.5">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-600 shadow-lg shadow-brand-600/20">
-            <Sparkles className="h-5 w-5 text-white" />
-          </div>
+          <img
+            src="/logo.png"
+            alt="Twiggy Genie"
+            className="h-9 w-9 rounded-xl object-cover shadow-lg shadow-brand-600/20"
+          />
           <div>
             <h1 className="text-base font-bold tracking-tight text-white">
               Twiggy <span className="text-brand-500">Genie</span>
@@ -616,9 +618,11 @@ export function GenieApp() {
           <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-8">
             {messages.length === 0 ? (
               <div className="mx-auto mt-8 max-w-xl text-center">
-                <div className="mx-auto mb-4 flex h-12 w-12 items-center justify-center rounded-2xl bg-brand-600/15 text-brand-500">
-                  <Sparkles className="h-6 w-6" />
-                </div>
+                <img
+                  src="/logo.png"
+                  alt="Twiggy Genie"
+                  className="mx-auto mb-4 h-16 w-16 rounded-2xl object-cover shadow-lg shadow-sky-500/20"
+                />
                 <h2 className="text-2xl font-bold text-white">What are you craving today?</h2>
                 <p className="mt-2 text-sm text-zinc-400">
                   Order in English, Hinglish, or by voice through Twiggy&apos;s remote <code className="rounded bg-zinc-800 px-1.5 py-0.5 text-xs text-zinc-200">/mcp</code> tools. Allergens, diet, closed restaurants, and unconfirmed orders are blocked in code.
@@ -983,9 +987,11 @@ export function GenieApp() {
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4 backdrop-blur-sm">
           <div className="w-full max-w-md rounded-2xl border border-zinc-800 bg-zinc-950 p-6 shadow-2xl">
             <div className="mb-4 flex items-center gap-2.5">
-              <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-brand-600">
-                <Sparkles className="h-5 w-5 text-white" />
-              </div>
+              <img
+                src="/logo.png"
+                alt="Twiggy Genie"
+                className="h-10 w-10 rounded-xl object-cover"
+              />
               <div>
                 <h2 className="text-lg font-bold text-white">Welcome to Twiggy Genie</h2>
                 <p className="text-xs text-zinc-400">Set your diet & allergen guardrails once.</p>
