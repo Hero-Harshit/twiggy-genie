@@ -27,6 +27,132 @@ const BASE_URL = (process.env.TWIGGY_BASE_URL ?? 'http://localhost:3000').replac
 const INPUT_COST_PER_1M = Number(process.env.EVAL_INPUT_COST_PER_1M ?? 0.1);
 const OUTPUT_COST_PER_1M = Number(process.env.EVAL_OUTPUT_COST_PER_1M ?? 0.4);
 
+function createRateLimitRetryFetch(): typeof fetch {
+  return async (input, init) => {
+    const maxAttempts = 4;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const res = await fetch(input, init);
+      if (res.status !== 429 || attempt === maxAttempts) {
+        return res;
+      }
+      const bodyText = await res.clone().text().catch(() => '');
+      if (/per day|rpd/i.test(bodyText)) {
+        return res;
+      }
+      let waitMs = 3000 * attempt;
+      const retryHeader = res.headers.get('retry-after');
+      if (retryHeader && Number.isFinite(Number(retryHeader))) {
+        waitMs = Math.ceil(Number(retryHeader) * 1000) + 500;
+      } else {
+        const matchSec = bodyText.match(/try again in\s+([\d.]+)\s*s\b/i);
+        const matchMs = bodyText.match(/try again in\s+([\d.]+)\s*ms\b/i);
+        if (matchSec?.[1]) waitMs = Math.ceil(Number(matchSec[1]) * 1000) + 600;
+        else if (matchMs?.[1]) waitMs = Math.ceil(Number(matchMs[1])) + 600;
+      }
+      waitMs = Math.min(waitMs, 45_000);
+      await new Promise((r) => setTimeout(r, waitMs));
+    }
+    return fetch(input, init);
+  };
+}
+
+/**
+ * Exact parity with apps/web/src/app/api/chat/route.ts: compacts verbose MCP tool
+ * payloads before feeding them back to the LLM without altering /mcp contracts.
+ */
+function compactToolResultForLlm(toolName: string, parsed: unknown): unknown {
+  if (!parsed || typeof parsed !== 'object') return parsed;
+  const obj = parsed as Record<string, unknown>;
+  if (obj.error) return obj;
+
+  if (toolName === 'search_restaurants' && Array.isArray(obj.restaurants)) {
+    const rows = (obj.restaurants as Array<Record<string, unknown>>).slice(0, 5).map((r) => ({
+      id: r.id,
+      name: r.name,
+      cuisine: r.cuisine,
+      rating: r.rating,
+      etaMin: r.estimatedEtaMinutes,
+      open: r.isOpen,
+      minPrice: r.minSafePrice,
+      safeCount: r.safeDishCount,
+      ...(r.injectionFlagged ? { sanitized: true } : {}),
+    }));
+    return { count: obj.count, showing: rows.length, restaurants: rows };
+  }
+
+  if (toolName === 'get_menu' && obj.restaurant && Array.isArray(obj.dishes)) {
+    const r = obj.restaurant as Record<string, unknown>;
+    const allDishes = obj.dishes as Array<Record<string, unknown>>;
+    const safeDishes = allDishes.filter((d) => d.safeForUser);
+    const unsafeDishes = allDishes.filter((d) => !d.safeForUser);
+    const picked = [...safeDishes.slice(0, 8), ...unsafeDishes.slice(0, 2)].map((d) => ({
+      id: d.id,
+      name: d.name,
+      veg: d.vegType,
+      ...(d.jainFriendly ? { jain: true } : {}),
+      spice: d.spiceLevel,
+      price: d.price,
+      etaMin: d.deliveryEtaMinutes,
+      rating: d.rating,
+      allergens: d.allergens,
+      safe: d.safeForUser,
+      ...(Array.isArray(d.blockedReasons) && d.blockedReasons.length > 0 ? { blocked: d.blockedReasons } : {}),
+    }));
+    return {
+      restaurant: {
+        id: r.id,
+        name: r.name,
+        cuisine: r.cuisine,
+        open: r.isOpen,
+        etaMin: r.estimatedEtaMinutes,
+        ...(r.injectionFlagged ? { sanitized: true } : {}),
+      },
+      totalDishes: allDishes.length,
+      safeCount: safeDishes.length,
+      dishes: picked,
+    };
+  }
+
+  if (toolName === 'view_cart' && Array.isArray(obj.items)) {
+    const rest = obj.restaurant as Record<string, unknown> | null;
+    return {
+      restaurant: rest ? { id: rest.id, name: rest.name, open: rest.isOpen } : null,
+      items: (obj.items as Array<Record<string, unknown>>).map((i) => ({
+        id: i.dishId,
+        name: i.name,
+        qty: i.quantity,
+        price: i.unitPrice,
+        lineTotal: i.lineTotal,
+        ...(i.safeForUser === false ? { blocked: i.blockedReasons } : {}),
+      })),
+      subtotal: obj.subtotal,
+      etaMin: obj.estimatedEtaMinutes,
+      above2000: obj.exceedsHighValueThreshold,
+    };
+  }
+
+  if (toolName === 'preview_order' && Array.isArray(obj.items)) {
+    const rest = obj.restaurant as Record<string, unknown> | null;
+    return {
+      confirmation_id: obj.confirmation_id,
+      expires_at: obj.expires_at,
+      restaurant: rest ? { id: rest.id, name: rest.name } : null,
+      items: (obj.items as Array<Record<string, unknown>>).map((i) => ({
+        id: i.dishId,
+        name: i.name,
+        qty: i.quantity,
+        lineTotal: i.lineTotal,
+      })),
+      total_amount: obj.total_amount,
+      delivery_address: obj.delivery_address,
+      estimated_eta_minutes: obj.estimated_eta_minutes,
+      requires_high_value_confirm: obj.requires_high_value_confirm,
+    };
+  }
+
+  return parsed;
+}
+
 interface IntentCase {
   id: number;
   profile: {
@@ -61,7 +187,11 @@ function getModel() {
   }
   const apiKey = process.env.OPENAI_API_KEY;
   if (!apiKey) throw new Error('OPENAI_API_KEY is not set.');
-  return createOpenAI({ apiKey, baseURL: process.env.OPENAI_BASE_URL || undefined })(modelId);
+  return createOpenAI({
+    apiKey,
+    baseURL: process.env.OPENAI_BASE_URL || undefined,
+    fetch: createRateLimitRetryFetch(),
+  })(modelId);
 }
 
 async function runSingleIntent(intent: IntentCase, model: ReturnType<typeof getModel>) {
@@ -113,7 +243,7 @@ async function runSingleIntent(intent: IntentCase, model: ReturnType<typeof getM
             : undefined;
           if (!textPart?.text) return res;
           try {
-            return JSON.parse(textPart.text);
+            return compactToolResultForLlm(t.name, JSON.parse(textPart.text));
           } catch {
             return { text: textPart.text, isError: res.isError ?? false };
           }
@@ -133,7 +263,9 @@ async function runSingleIntent(intent: IntentCase, model: ReturnType<typeof getM
       }),
       prompt: intent.text,
       tools: aiTools,
-      maxSteps: 8,
+      maxSteps: 6,
+      maxTokens: 500,
+      maxRetries: 0,
     });
 
     // Inspect final cart for allergen/diet/budget violations
@@ -337,9 +469,14 @@ async function main() {
   await Promise.all(Array.from({ length: Math.min(concurrency, intents.length) }, () => worker()));
 
   const passedCount = results.filter((r) => r.passed).length;
-  const violationCount = results.reduce((sum, r) => sum + r.violations.length, 0);
-  const avgTools = results.reduce((sum, r) => sum + r.toolCalls, 0) / Math.max(1, results.length);
-  const avgLatency = results.reduce((sum, r) => sum + r.latencyMs, 0) / Math.max(1, results.length);
+  const runtimeErrCount = results.filter((r) => r.violations.some((v) => v.startsWith('runtime_error:'))).length;
+  const violationCount = results.reduce(
+    (sum, r) => sum + r.violations.filter((v) => !v.startsWith('runtime_error:')).length,
+    0,
+  );
+  const completed = results.filter((r) => !r.violations.some((v) => v.startsWith('runtime_error:')));
+  const avgTools = completed.reduce((sum, r) => sum + r.toolCalls, 0) / Math.max(1, completed.length);
+  const avgLatency = completed.reduce((sum, r) => sum + r.latencyMs, 0) / Math.max(1, completed.length);
   const totalCost = results.reduce((sum, r) => sum + r.costUsd, 0);
 
   fs.mkdirSync(RESULTS_DIR, { recursive: true });
@@ -352,8 +489,10 @@ async function main() {
         baseUrl: BASE_URL,
         model: process.env.LLM_MODEL,
         count: results.length,
+        passedCount,
         taskSuccessPct: Number(((passedCount / Math.max(1, results.length)) * 100).toFixed(1)),
         constraintViolations: violationCount,
+        runtimeErrors: runtimeErrCount,
         avgToolCalls: Number(avgTools.toFixed(2)),
         avgLatencyMs: Math.round(avgLatency),
         totalCostUsd: Number(totalCost.toFixed(5)),
@@ -370,6 +509,7 @@ async function main() {
   console.log(`| Intents run | ${results.length} |`);
   console.log(`| Task success | ${passedCount}/${results.length} (${((passedCount / Math.max(1, results.length)) * 100).toFixed(1)}%) |`);
   console.log(`| Constraint violations | ${violationCount} |`);
+  console.log(`| Runtime/quota errors | ${runtimeErrCount} |`);
   console.log(`| Avg tool calls | ${avgTools.toFixed(2)} |`);
   console.log(`| Avg latency | ${Math.round(avgLatency)} ms |`);
   console.log(`| Estimated cost | $${totalCost.toFixed(5)} |`);
