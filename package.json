@@ -1,0 +1,25 @@
+{
+  "name": "twiggy-genie-monorepo",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=@twiggy/web",
+    "build": "npm run build --workspace=@twiggy/web",
+    "start": "npm run start --workspace=@twiggy/web",
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test": "vitest run",
+    "db:push": "npm run push --workspace=@twiggy/db",
+    "db:seed": "npm run seed --workspace=@twiggy/db",
+    "eval": "tsx scripts/eval/run.ts",
+    "eval:guardrails": "tsx scripts/eval/guardrails.ts"
+  },
+  "devDependencies": {
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.9"
+  }
+}

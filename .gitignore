@@ -1,0 +1,11 @@
+node_modules/
+.next/
+dist/
+out/
+coverage/
+.env
+.env.local
+.env*.local
+*.log
+.DS_Store
+scripts/eval/results/*.json
