@@ -32,6 +32,12 @@ export function handleRouteError(err: unknown) {
       { status: err.httpStatus },
     );
   }
+  if (err instanceof SyntaxError) {
+    return NextResponse.json(
+      { error: 'INVALID_JSON', message: 'Request body must be valid JSON.' },
+      { status: 400 },
+    );
+  }
   console.error('[api error]', err);
   return NextResponse.json(
     { error: 'INTERNAL_ERROR', message: err instanceof Error ? err.message : 'Unexpected server error.' },

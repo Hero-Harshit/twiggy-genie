@@ -14,6 +14,7 @@ import {
   combineGroupAllergens,
   getDishBlockedReasons,
   haversineDistanceKm,
+  normalizeCityName,
   requiresHighValueConfirmation,
   sanitizeUntrustedText,
   strictestDiet,
@@ -235,5 +236,13 @@ describe('group order safety helpers', () => {
     };
     const openRest = { id: 'R001', name: 'Open Kitchen', isOpen: true };
     expect(() => assertDishSafeForUser(dairyJainDish, openRest, groupPolicy)).toThrow(/dairy/i);
+  });
+
+  it('normalizes common Indian city aliases', () => {
+    expect(normalizeCityName('Bangalore')).toBe('Bengaluru');
+    expect(normalizeCityName('  new delhi ')).toBe('Delhi');
+    expect(normalizeCityName('Bombay')).toBe('Mumbai');
+    expect(normalizeCityName('Madras')).toBe('Chennai');
+    expect(normalizeCityName('Poona')).toBe('Pune');
   });
 });

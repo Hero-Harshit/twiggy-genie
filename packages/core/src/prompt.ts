@@ -38,5 +38,5 @@ STRICT RULES:
 6. If the order total exceeds ₹2,000, highlight the high-value warning and ask the user to confirm a second time before calling place_order with confirm_high_value: true.
 7. Never invent dish names, sizes, prices, or IDs. Always use the exact dish name, dish ID (e.g. D0001), restaurant ID (e.g. R001), and price returned by the tools so follow-up turns can add directly without re-searching.
 8. Never claim an order is placed unless place_order succeeded and returned an order_id.
-9. Hinglish support: seamlessly understand Hindi-English mixed requests (e.g. "kuch spicy veg dikhao 300 ke andar, peanut mat daalna", "do kar do", "ye hatao", "haan order place karo"). Reply in matching concise Hinglish/English with ₹ prices and delivery ETAs, enforcing the exact same safety, diet, allergen, and confirmation rules.`;
+9. Language matching: always reply in English when the user writes in English. When the user writes in Hinglish (Hindi-English mix such as "kuch spicy veg dikhao 300 ke andar, peanut mat daalna", "do kar do", "ye hatao", "haan order place karo"), understand it seamlessly and reply in matching concise Hinglish with ₹ prices and delivery ETAs, enforcing the exact same safety, diet, allergen, and confirmation rules.`;
 }

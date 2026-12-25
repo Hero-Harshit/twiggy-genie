@@ -45,6 +45,7 @@ import {
   TwiggyError,
   UserProfile,
   getCityCoords,
+  normalizeCityName,
 } from './types.js';
 
 export interface SearchRestaurantsParams {
@@ -98,7 +99,8 @@ export class TwiggyService {
     city: string;
     budget: number;
   }): Promise<{ token: string; user: UserProfile }> {
-    const coords = getCityCoords(input.city);
+    const canonicalCity = normalizeCityName(input.city);
+    const coords = getCityCoords(canonicalCity);
     const userId = generateId('usr');
     const normalizedAllergens = [...new Set(input.allergens.map(normalizeAllergen))];
 
@@ -110,7 +112,7 @@ export class TwiggyService {
         passwordHash: null,
         name: `Eval User (${input.diet})`,
         address: coords.defaultAddress,
-        city: input.city,
+        city: canonicalCity,
         lat: coords.lat,
         lng: coords.lng,
         diet: input.diet,
@@ -140,7 +142,8 @@ export class TwiggyService {
       throw new TwiggyError('CONFLICT', 'An account with this email already exists.', undefined, 409);
     }
 
-    const coords = getCityCoords(input.city);
+    const canonicalCity = normalizeCityName(input.city);
+    const coords = getCityCoords(canonicalCity);
     const userId = generateId('usr');
     const [created] = await this.db
       .insert(users)
@@ -150,7 +153,7 @@ export class TwiggyService {
         passwordHash: hashPassword(input.password),
         name: input.name,
         address: input.address?.trim() || coords.defaultAddress,
-        city: input.city,
+        city: canonicalCity,
         lat: coords.lat,
         lng: coords.lng,
         diet: input.diet,
@@ -221,8 +224,9 @@ export class TwiggyService {
     if (patch.name !== undefined) updates.name = patch.name;
     if (patch.address !== undefined) updates.address = patch.address;
     if (patch.city !== undefined) {
-      const coords = getCityCoords(patch.city);
-      updates.city = patch.city;
+      const canonicalCity = normalizeCityName(patch.city);
+      const coords = getCityCoords(canonicalCity);
+      updates.city = canonicalCity;
       updates.lat = coords.lat;
       updates.lng = coords.lng;
     }
@@ -245,7 +249,8 @@ export class TwiggyService {
   // ---------------- Catalogue ----------------
 
   async searchRestaurants(user: UserProfile, params: SearchRestaurantsParams = {}): Promise<SafeRestaurant[]> {
-    const cityFilter = params.city?.trim() || user.city;
+    const rawCity = params.city?.trim() || user.city;
+    const cityFilter = rawCity.toLowerCase() === 'all' ? 'all' : normalizeCityName(rawCity);
     const conditions = [];
 
     if (cityFilter && cityFilter.toLowerCase() !== 'all') {

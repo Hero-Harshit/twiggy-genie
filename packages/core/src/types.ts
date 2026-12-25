@@ -141,7 +141,19 @@ export class TwiggyError extends Error {
   }
 }
 
+export function normalizeCityName(city: string): string {
+  const c = city.trim().toLowerCase();
+  if (c === 'bangalore' || c === 'bengaluru' || c === 'blr') return 'Bengaluru';
+  if (c === 'bombay' || c === 'mumbai' || c === 'bom') return 'Mumbai';
+  if (c === 'new delhi' || c === 'delhi' || c === 'delhi ncr' || c === 'ncr') return 'Delhi';
+  if (c === 'hyderabad' || c === 'hyd') return 'Hyderabad';
+  if (c === 'madras' || c === 'chennai' || c === 'maa') return 'Chennai';
+  if (c === 'poona' || c === 'pune' || c === 'pnq') return 'Pune';
+  return city.trim();
+}
+
 export function getCityCoords(city: string): { lat: number; lng: number; defaultAddress: string } {
-  const key = Object.keys(CITY_CENTROIDS).find((c) => c.toLowerCase() === city.trim().toLowerCase());
+  const normalized = normalizeCityName(city);
+  const key = Object.keys(CITY_CENTROIDS).find((c) => c.toLowerCase() === normalized.toLowerCase());
   return key ? CITY_CENTROIDS[key]! : CITY_CENTROIDS.Bengaluru!;
 }
