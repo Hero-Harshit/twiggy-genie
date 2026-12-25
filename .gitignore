@@ -9,3 +9,5 @@ coverage/
 *.log
 .DS_Store
 scripts/eval/results/*.json
+*.tsbuildinfo
+next-env.d.ts
