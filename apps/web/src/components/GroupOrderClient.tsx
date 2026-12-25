@@ -118,6 +118,18 @@ export function GroupOrderClient({ code }: { code: string }) {
       .catch(() => {});
   }, [code, loadGroup]);
 
+  // Cross-device recovery: if localStorage lacks myMemberId, match the signed-in user automatically
+  useEffect(() => {
+    if (myMemberId || !currentUserId || !group) return;
+    const match = group.members.find((m) => m.userId === currentUserId);
+    if (match) {
+      setMyMemberId(match.id);
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(`twiggy_group_member_${group.code}`, match.id);
+      }
+    }
+  }, [myMemberId, currentUserId, group]);
+
   const toggleAllergen = (a: string) => {
     setAllergens((prev) => (prev.includes(a) ? prev.filter((x) => x !== a) : [...prev, a]));
   };
@@ -170,7 +182,7 @@ export function GroupOrderClient({ code }: { code: string }) {
     const res = await fetch(`/api/group/${code}/items`, {
       method: 'DELETE',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ itemId }),
+      body: JSON.stringify({ itemId, memberId: myMemberId ?? undefined }),
     });
     const data = await res.json();
     if (res.ok) setGroup(data);
@@ -417,10 +429,11 @@ export function GroupOrderClient({ code }: { code: string }) {
                       </div>
                     )}
                   </div>
-                  {group.status === 'OPEN' && (
+                  {group.status === 'OPEN' && (isHost || (myMemberId && item.memberId === myMemberId)) && (
                     <button
                       type="button"
                       onClick={() => removeItem(item.id)}
+                      title="Remove item"
                       className="text-zinc-500 hover:text-red-400"
                     >
                       <Trash2 className="h-3.5 w-3.5" />

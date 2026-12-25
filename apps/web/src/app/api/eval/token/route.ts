@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { evalTokenSchema } from '@twiggy/core';
 import { handleRouteError } from '@/lib/auth';
+import { checkRateLimit, getClientIp } from '@/lib/rate-limit';
 import { getService } from '@/lib/service';
 
 export const runtime = 'nodejs';
@@ -13,6 +14,14 @@ export const runtime = 'nodejs';
  */
 export async function POST(req: Request) {
   try {
+    const rl = checkRateLimit(`eval-token:${getClientIp(req)}`, 60, 60_000);
+    if (!rl.allowed) {
+      return NextResponse.json(
+        { error: 'RATE_LIMITED', message: 'Too many token requests. Please retry shortly.' },
+        { status: 429, headers: { 'Retry-After': String(rl.retryAfterSeconds) } },
+      );
+    }
+
     const body = await req.json();
     const parsed = evalTokenSchema.safeParse(body);
     if (!parsed.success) {

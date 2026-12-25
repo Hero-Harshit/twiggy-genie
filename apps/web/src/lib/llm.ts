@@ -77,3 +77,30 @@ export function resolveChatModel() {
   });
   return openai(modelId);
 }
+
+/**
+ * Optional fallback model used automatically if the primary model exhausts quota (429/RPD).
+ * Configure via FALLBACK_LLM_PROVIDER + FALLBACK_LLM_MODEL (reuses existing API keys).
+ */
+export function resolveFallbackModel() {
+  const fallbackModelId = process.env.FALLBACK_LLM_MODEL?.trim();
+  if (!fallbackModelId) return null;
+
+  const fallbackProvider = (process.env.FALLBACK_LLM_PROVIDER ?? 'google').toLowerCase();
+  if (fallbackProvider === 'google') {
+    const apiKey = process.env.GOOGLE_GENERATIVE_AI_API_KEY;
+    if (!apiKey) return null;
+    return createGoogleGenerativeAI({
+      apiKey,
+      fetch: createThoughtSignatureFetch(),
+    })(fallbackModelId);
+  }
+
+  const apiKey = process.env.OPENAI_API_KEY;
+  if (!apiKey) return null;
+  return createOpenAI({
+    apiKey,
+    baseURL: process.env.OPENAI_BASE_URL || undefined,
+    fetch: createRateLimitRetryFetch(),
+  })(fallbackModelId);
+}

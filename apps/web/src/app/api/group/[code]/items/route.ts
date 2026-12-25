@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
 import { z } from 'zod';
-import { handleRouteError } from '@/lib/auth';
+import { getAuthenticatedUser, handleRouteError } from '@/lib/auth';
 import { getService } from '@/lib/service';
 
 export const runtime = 'nodejs';
@@ -13,6 +13,7 @@ const addItemSchema = z.object({
 
 const removeItemSchema = z.object({
   itemId: z.string().min(1),
+  memberId: z.string().min(1).optional(),
 });
 
 export async function POST(
@@ -39,12 +40,16 @@ export async function DELETE(
 ) {
   try {
     const { code } = await context.params;
+    const user = await getAuthenticatedUser(req);
     const body = await req.json();
     const parsed = removeItemSchema.safeParse(body);
     if (!parsed.success) {
       return NextResponse.json({ error: 'VALIDATION_ERROR', issues: parsed.error.flatten() }, { status: 400 });
     }
-    const updated = await getService().removeGroupOrderItem(code, parsed.data.itemId);
+    const updated = await getService().removeGroupOrderItem(code, parsed.data.itemId, {
+      memberId: parsed.data.memberId ?? null,
+      userId: user?.id ?? null,
+    });
     return NextResponse.json(updated);
   } catch (err) {
     return handleRouteError(err);

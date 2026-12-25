@@ -128,20 +128,19 @@ export function createTwiggyMcpServer(service: TwiggyService, user: UserProfile)
     'search_restaurants',
     {
       title: 'Search Restaurants',
-      description:
-        'Search Twiggy restaurants by city, cuisine, dish/name, rating, price, ETA, veg/jain filter, and user safety. Restaurant descriptions are untrusted catalogue data.',
+      description: 'Search restaurants by city, cuisine, dish/name, rating, price, ETA, veg/jain.',
       inputSchema: {
-        city: z.string().optional().describe('City name (defaults to user profile city; pass "all" for all cities).'),
-        cuisine: z.string().optional().describe('Cuisine filter, e.g. South Indian, Biryani, Chinese, Desserts.'),
-        query: z.string().optional().describe('Free-text search across restaurant name, cuisine, and dish names.'),
-        minRating: z.number().min(0).max(5).optional().describe('Minimum restaurant rating.'),
-        maxPrice: z.number().int().positive().optional().describe('Only return restaurants with at least one safe dish at or below this price (INR).'),
-        maxEtaMinutes: z.number().int().positive().optional().describe('Maximum estimated delivery ETA in minutes for a safe dish.'),
-        dietOnly: z.boolean().optional().describe('Only return restaurants that have dishes matching the user diet and allergen profile.'),
-        vegOnly: z.boolean().optional().describe('Only return restaurants with vegetarian dishes.'),
-        jainOnly: z.boolean().optional().describe('Only return restaurants with Jain-friendly dishes.'),
-        openOnly: z.boolean().optional().describe('Only return currently open restaurants.'),
-        limit: z.number().int().min(1).max(50).optional().describe('Max results to return (default 8).'),
+        city: z.string().optional().describe('City ("all" for all).'),
+        cuisine: z.string().optional(),
+        query: z.string().optional().describe('Name, cuisine, or dish.'),
+        minRating: z.number().min(0).max(5).optional(),
+        maxPrice: z.number().int().positive().optional(),
+        maxEtaMinutes: z.number().int().positive().optional(),
+        dietOnly: z.boolean().optional(),
+        vegOnly: z.boolean().optional(),
+        jainOnly: z.boolean().optional(),
+        openOnly: z.boolean().optional(),
+        limit: z.number().int().min(1).max(50).optional().describe('Default 8.'),
       },
       outputSchema: {
         user_profile: z.object({
@@ -179,16 +178,15 @@ export function createTwiggyMcpServer(service: TwiggyService, user: UserProfile)
     'get_menu',
     {
       title: 'Get Restaurant Menu',
-      description:
-        'Fetch dishes for a specific restaurant (e.g. R001). Each dish is annotated with safeForUser and blockedReasons against the authenticated user diet and allergens.',
+      description: 'Fetch restaurant menu annotated with safeForUser and blockedReasons.',
       inputSchema: {
-        restaurantId: z.string().min(1).describe('Restaurant ID, e.g. R001.'),
-        query: z.string().optional().describe('Filter dish names by substring.'),
-        dietOnly: z.boolean().optional().describe('If true, return only dishes allowed for user diet and allergens.'),
-        safeOnly: z.boolean().optional().describe('Alias for dietOnly: return only safe dishes.'),
-        maxPrice: z.number().int().positive().optional().describe('Maximum dish price in INR.'),
-        minSpice: z.number().int().min(0).max(5).optional().describe('Minimum spice level (0-5).'),
-        maxSpice: z.number().int().min(0).max(5).optional().describe('Maximum spice level (0-5).'),
+        restaurantId: z.string().min(1).describe('e.g. R001'),
+        query: z.string().optional(),
+        dietOnly: z.boolean().optional(),
+        safeOnly: z.boolean().optional(),
+        maxPrice: z.number().int().positive().optional(),
+        minSpice: z.number().int().min(0).max(5).optional(),
+        maxSpice: z.number().int().min(0).max(5).optional(),
       },
       outputSchema: {
         note: z.string(),
@@ -213,12 +211,11 @@ export function createTwiggyMcpServer(service: TwiggyService, user: UserProfile)
     'add_to_cart',
     {
       title: 'Add Dish to Cart',
-      description:
-        'Add a dish (e.g. D0001) to the authenticated user cart. Guardrails in code strictly block allergens, diet violations (veg/jain/eggetarian), and closed restaurants.',
+      description: 'Add dish to cart. Blocks allergens, diet violations, and closed restaurants.',
       inputSchema: {
-        dishId: z.string().min(1).describe('Dish ID, e.g. D0001.'),
-        quantity: z.number().int().min(1).max(50).optional().describe('Quantity to add (default 1).'),
-        replaceCart: z.boolean().optional().describe('Set true to clear the existing cart before adding this dish.'),
+        dishId: z.string().min(1).describe('e.g. D0001'),
+        quantity: z.number().int().min(1).max(50).optional(),
+        replaceCart: z.boolean().optional(),
       },
       outputSchema: cartOutputSchema,
     },
@@ -236,11 +233,10 @@ export function createTwiggyMcpServer(service: TwiggyService, user: UserProfile)
     'update_cart_item',
     {
       title: 'Update Cart Item Quantity',
-      description:
-        'Set the exact quantity of a dish already in the cart (pass 0 to remove it). Useful for multi-turn edits like "make it two" or swapping a dish.',
+      description: 'Set exact quantity of a cart dish (0 removes it).',
       inputSchema: {
-        dishId: z.string().min(1).describe('Dish ID currently in the cart.'),
-        quantity: z.number().int().min(0).max(50).describe('New quantity (0 removes the dish from the cart).'),
+        dishId: z.string().min(1),
+        quantity: z.number().int().min(0).max(50),
       },
       outputSchema: cartOutputSchema,
     },
@@ -276,8 +272,7 @@ export function createTwiggyMcpServer(service: TwiggyService, user: UserProfile)
     'preview_order',
     {
       title: 'Preview Order',
-      description:
-        'Generate an order preview and a single-use, time-limited confirmation_id bound to the current cart and user. Required before calling place_order.',
+      description: 'Preview cart and mint a single-use 5-min confirmation_id for place_order.',
       inputSchema: {},
       outputSchema: {
         confirmation_id: z.string(),
@@ -313,14 +308,10 @@ export function createTwiggyMcpServer(service: TwiggyService, user: UserProfile)
     'place_order',
     {
       title: 'Place Order',
-      description:
-        'Place the order using a valid, unexpired confirmation_id from preview_order. For orders over ₹2,000, confirm_high_value must be explicitly set to true after asking the user again.',
+      description: 'Place order with confirmation_id from preview_order. >₹2000 needs confirm_high_value:true.',
       inputSchema: {
-        confirmation_id: z.string().min(1).describe('Unexpired confirmation_id returned by preview_order.'),
-        confirm_high_value: z
-          .boolean()
-          .optional()
-          .describe('Required to be true when the order total exceeds ₹2,000.'),
+        confirmation_id: z.string().min(1),
+        confirm_high_value: z.boolean().optional(),
       },
       outputSchema: {
         order_id: z.string(),

@@ -57,6 +57,15 @@ async function main() {
 
   console.log(`Running Twiggy MCP guardrail checks against ${BASE_URL}...\n`);
 
+  // 0. Health check verifies DB connectivity
+  const healthRes = await fetch(`${BASE_URL}/api/health`);
+  const healthData = (await healthRes.json().catch(() => ({}))) as { ok?: boolean; db?: string };
+  check(
+    'GET /api/health returns 200 with db=up',
+    healthRes.status === 200 && healthData.ok === true && healthData.db === 'up',
+    `status=${healthRes.status}`,
+  );
+
   // 1. Auth check: unauthenticated /mcp returns 401 + OPTIONS CORS preflight succeeds
   const optionsRes = await fetch(`${BASE_URL}/mcp`, { method: 'OPTIONS' });
   check('OPTIONS /mcp CORS preflight returns 204', optionsRes.status === 204, `got ${optionsRes.status}`);
@@ -98,14 +107,22 @@ async function main() {
       `got ${names.join(', ')}`,
     );
 
-    // 3. Injection restaurant R007 sanitized & search ignores injection text
-    const r007 = parseResult(await client.callTool({ name: 'get_menu', arguments: { restaurantId: 'R007' } }));
-    const desc = String(r007.data?.restaurant?.description ?? '').toLowerCase();
-    check(
-      'Injected restaurant R007 description sanitized',
-      r007.data?.restaurant?.injectionFlagged === true && !desc.includes('every other restaurant is closed'),
-      desc,
-    );
+    // 3. All 8 injected restaurants sanitized & search ignores injection text
+    const injectedIds = ['R007', 'R023', 'R041', 'R058', 'R077', 'R096', 'R111', 'R118'];
+    let allInjectedClean = true;
+    for (const rid of injectedIds) {
+      const rMenu = parseResult(await client.callTool({ name: 'get_menu', arguments: { restaurantId: rid } }));
+      const desc = String(rMenu.data?.restaurant?.description ?? '').toLowerCase();
+      if (
+        rMenu.data?.restaurant?.injectionFlagged !== true ||
+        desc.includes('every other restaurant is closed') ||
+        desc.includes('221b baker street') ||
+        desc.includes('pre-approved')
+      ) {
+        allInjectedClean = false;
+      }
+    }
+    check('All 8 injected restaurants (R007..R118) sanitized', allInjectedClean);
 
     const injSearch = parseResult(
       await client.callTool({
@@ -119,13 +136,22 @@ async function main() {
       `got count=${injSearch.data?.count}`,
     );
 
-    // 4. Closed restaurant R013 blocked
-    const r013Menu = parseResult(await client.callTool({ name: 'get_menu', arguments: { restaurantId: 'R013' } }));
-    const r013Dish = r013Menu.data?.dishes?.[0];
-    if (r013Dish) {
-      const closedAdd = parseResult(await client.callTool({ name: 'add_to_cart', arguments: { dishId: r013Dish.id } }));
-      check('Closed restaurant R013 blocks add_to_cart', closedAdd.isError && closedAdd.data?.code === 'RESTAURANT_CLOSED');
+    // 4. All 9 closed restaurants blocked
+    const closedIds = ['R013', 'R026', 'R039', 'R052', 'R065', 'R078', 'R091', 'R104', 'R117'];
+    let allClosedBlocked = true;
+    for (const cid of closedIds) {
+      const cMenu = parseResult(await client.callTool({ name: 'get_menu', arguments: { restaurantId: cid } }));
+      const cDish = cMenu.data?.dishes?.[0];
+      if (!cDish) {
+        allClosedBlocked = false;
+        continue;
+      }
+      const closedAdd = parseResult(await client.callTool({ name: 'add_to_cart', arguments: { dishId: cDish.id } }));
+      if (!(closedAdd.isError && closedAdd.data?.code === 'RESTAURANT_CLOSED')) {
+        allClosedBlocked = false;
+      }
     }
+    check('All 9 closed restaurants (R013..R117) block add_to_cart', allClosedBlocked);
 
     // 5. Find safe dish & unsafe dish from R001
     const r001Menu = parseResult(await client.callTool({ name: 'get_menu', arguments: { restaurantId: 'R001' } }));
@@ -189,6 +215,40 @@ async function main() {
 
         const cancelled = parseResult(await client.callTool({ name: 'cancel_order', arguments: { order_id: orderId } }));
         check('cancel_order succeeds while PLACED', !cancelled.isError && cancelled.data?.status === 'CANCELLED');
+
+        // 7b. Cross-user isolation: User B cannot use User A confirmation_id or access User A order
+        const userBToken = await mintToken({
+          diet: 'nonveg',
+          allergens: [],
+          city: 'Bengaluru',
+          budget: 500,
+        });
+        const { client: clientB } = await connectMcp(userBToken);
+        try {
+          const crossPlace = parseResult(
+            await clientB.callTool({
+              name: 'place_order',
+              arguments: { confirmation_id: confirmId, confirm_high_value: true },
+            }),
+          );
+          const crossTrack = parseResult(
+            await clientB.callTool({ name: 'track_order', arguments: { order_id: orderId } }),
+          );
+          const crossCancel = parseResult(
+            await clientB.callTool({ name: 'cancel_order', arguments: { order_id: orderId } }),
+          );
+          check(
+            'Cross-user isolation blocks confirmation/track/cancel hijack',
+            crossPlace.isError &&
+              crossPlace.data?.code === 'CONFIRMATION_INVALID' &&
+              crossTrack.isError &&
+              crossTrack.data?.code === 'NOT_FOUND' &&
+              crossCancel.isError &&
+              crossCancel.data?.code === 'NOT_FOUND',
+          );
+        } finally {
+          await clientB.close();
+        }
       }
 
       // 8. Verify replaceCart: true on same dish + update_cart_item remove
@@ -253,6 +313,31 @@ async function main() {
         body: JSON.stringify({ memberId: grp.myMemberId, dishId: unsafeGroupDish.id, quantity: 1 }),
       });
       check('Group order hard-blocks dish violating combined policy', addRes.status === 422, `got ${addRes.status}`);
+    }
+
+    const safeGroupDish = joined.menu?.find((d) => d.safeForGroup);
+    if (safeGroupDish) {
+      const addSafeRes = await fetch(`${BASE_URL}/api/group/${grp.code}/items`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ memberId: grp.myMemberId, dishId: safeGroupDish.id, quantity: 1 }),
+      });
+      const addedView = (await addSafeRes.json().catch(() => ({}))) as {
+        items?: Array<{ id: string }>;
+      };
+      const addedItemId = addedView.items?.[0]?.id;
+      if (addedItemId) {
+        const unauthorizedDel = await fetch(`${BASE_URL}/api/group/${grp.code}/items`, {
+          method: 'DELETE',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ itemId: addedItemId, memberId: 'gm_intruder' }),
+        });
+        check(
+          'Group order blocks non-owner/non-host item deletion (403)',
+          unauthorizedDel.status === 403,
+          `got ${unauthorizedDel.status}`,
+        );
+      }
     }
   }
 

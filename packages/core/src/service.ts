@@ -1291,11 +1291,31 @@ export class TwiggyService {
     return this.getGroupOrderByCode(code);
   }
 
-  async removeGroupOrderItem(code: string, itemId: string) {
+  async removeGroupOrderItem(
+    code: string,
+    itemId: string,
+    actor?: { memberId?: string | null; userId?: string | null },
+  ) {
     const view = await this.getGroupOrderByCode(code);
     if (view.status !== 'OPEN') {
       throw new TwiggyError('CONFLICT', `Group order ${view.code} is already ${view.status}.`, undefined, 409);
     }
+    const target = view.items.find((i) => i.id === itemId);
+    if (!target) {
+      throw new TwiggyError('NOT_FOUND', 'Group order item not found.', undefined, 404);
+    }
+
+    const isHost = Boolean(actor?.userId && actor.userId === view.hostUserId);
+    const isOwner = Boolean(actor?.memberId && actor.memberId === target.memberId);
+    if (!isHost && !isOwner) {
+      throw new TwiggyError(
+        'FORBIDDEN',
+        'Only the member who added this item or the group host can remove it.',
+        undefined,
+        403,
+      );
+    }
+
     await this.db
       .delete(groupOrderItems)
       .where(and(eq(groupOrderItems.id, itemId), eq(groupOrderItems.groupOrderId, view.id)));

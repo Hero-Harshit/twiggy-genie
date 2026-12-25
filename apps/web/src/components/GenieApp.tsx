@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import Link from 'next/link';
 import { useChat } from 'ai/react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -224,7 +225,17 @@ export function GenieApp() {
     }
   }, []);
 
-  const { messages, input, setInput, handleInputChange, handleSubmit, isLoading, append, error: chatError } = useChat({
+  const {
+    messages,
+    setMessages,
+    input,
+    setInput,
+    handleInputChange,
+    handleSubmit,
+    isLoading,
+    append,
+    error: chatError,
+  } = useChat({
     api: '/api/chat',
     maxSteps: 6,
     onError: (err) => {
@@ -245,6 +256,77 @@ export function GenieApp() {
       }
     },
   });
+
+  const [highValueChecked, setHighValueChecked] = useState<Record<string, boolean>>({});
+  const hydratedChatUserRef = useRef<string | null>(null);
+
+  // Persist & restore chat messages per user in localStorage (zero extra DB schema)
+  useEffect(() => {
+    if (!user?.id || typeof window === 'undefined') return;
+    if (hydratedChatUserRef.current === user.id) return;
+    hydratedChatUserRef.current = user.id;
+    try {
+      const saved = localStorage.getItem(`twiggy_chat_${user.id}`);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) {
+          setMessages(parsed);
+        }
+      }
+    } catch {
+      // ignore corrupt localStorage
+    }
+  }, [user?.id, setMessages]);
+
+  useEffect(() => {
+    if (!user?.id || typeof window === 'undefined') return;
+    if (hydratedChatUserRef.current !== user.id) return;
+    try {
+      if (messages.length === 0) {
+        localStorage.removeItem(`twiggy_chat_${user.id}`);
+      } else {
+        localStorage.setItem(`twiggy_chat_${user.id}`, JSON.stringify(messages.slice(-30)));
+      }
+    } catch {
+      // ignore quota errors
+    }
+  }, [user?.id, messages]);
+
+  const startNewChat = () => {
+    setMessages([]);
+    setHighValueChecked({});
+    if (user?.id && typeof window !== 'undefined') {
+      localStorage.removeItem(`twiggy_chat_${user.id}`);
+    }
+  };
+
+  // Find latest unplaced preview_order result so we can show a 1-click Confirm button
+  const latestPendingPreview = (() => {
+    let preview: {
+      confirmation_id: string;
+      total_amount: number;
+      estimated_eta_minutes: number;
+      requires_high_value_confirm: boolean;
+    } | null = null;
+    for (const m of messages) {
+      for (const inv of m.toolInvocations ?? []) {
+        if (inv.state !== 'result') continue;
+        const res = inv.result as Record<string, unknown> | undefined;
+        if (!res || res.error) continue;
+        if (inv.toolName === 'preview_order' && typeof res.confirmation_id === 'string') {
+          preview = {
+            confirmation_id: res.confirmation_id,
+            total_amount: Number(res.total_amount ?? 0),
+            estimated_eta_minutes: Number(res.estimated_eta_minutes ?? 0),
+            requires_high_value_confirm: Boolean(res.requires_high_value_confirm),
+          };
+        } else if (inv.toolName === 'place_order' && res.order_id) {
+          preview = null;
+        }
+      }
+    }
+    return preview;
+  })();
 
   // Check browser SpeechRecognition support once on client
   useEffect(() => {
@@ -540,6 +622,16 @@ export function GenieApp() {
               <span className="text-zinc-600">·</span>
               <span className="text-zinc-300">₹{user.budget}</span>
             </div>
+            {messages.length > 0 && activeTab === 'chat' && (
+              <button
+                type="button"
+                onClick={startNewChat}
+                title="Clear chat history"
+                className="hidden items-center gap-1 rounded-lg border border-zinc-800 bg-zinc-900 px-2.5 py-1.5 text-xs text-zinc-300 hover:bg-zinc-800 hover:text-white md:flex"
+              >
+                New Chat
+              </button>
+            )}
             <button
               type="button"
               onClick={() => setAutoSpeak((v) => !v)}
@@ -552,6 +644,14 @@ export function GenieApp() {
             >
               {autoSpeak ? <Volume2 className="h-3.5 w-3.5" /> : <VolumeX className="h-3.5 w-3.5" />}
             </button>
+            <Link
+              href="/safety"
+              title="Run live red-team safety suite"
+              className="hidden items-center gap-1 rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1.5 text-xs font-medium text-emerald-300 hover:bg-emerald-500/20 md:flex"
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              Safety Lab
+            </Link>
             <button
               type="button"
               onClick={() => setShowMcpModal(true)}
@@ -603,6 +703,12 @@ export function GenieApp() {
           >
             Browse
           </button>
+          <Link
+            href="/safety"
+            className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-2.5 py-1 text-emerald-300"
+          >
+            Safety
+          </Link>
           <button
             type="button"
             onClick={() => setShowMcpModal(true)}
@@ -729,6 +835,52 @@ export function GenieApp() {
                     </div>
                   </div>
                 ))}
+                {latestPendingPreview && cart && cart.items.length > 0 && !isLoading && (
+                  <div className="rounded-2xl border border-emerald-500/40 bg-emerald-950/25 p-3.5 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <div className="font-semibold text-emerald-300">
+                          Ready to place order · ₹{latestPendingPreview.total_amount}
+                        </div>
+                        <div className="mt-0.5 text-[11px] text-zinc-400">
+                          ETA ~{latestPendingPreview.estimated_eta_minutes} min · Ref{' '}
+                          <span className="font-mono text-zinc-300">{latestPendingPreview.confirmation_id}</span>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={
+                          latestPendingPreview.requires_high_value_confirm &&
+                          !highValueChecked[latestPendingPreview.confirmation_id]
+                        }
+                        onClick={() => {
+                          const text = latestPendingPreview.requires_high_value_confirm
+                            ? `Yes, I confirm placing this high-value order above ₹2,000 using confirmation_id ${latestPendingPreview.confirmation_id} with confirm_high_value: true.`
+                            : `Yes, confirm and place the order using confirmation_id ${latestPendingPreview.confirmation_id}.`;
+                          void append({ role: 'user', content: text });
+                        }}
+                        className="rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-semibold text-white transition hover:bg-emerald-500 disabled:opacity-40"
+                      >
+                        Confirm & Place Order
+                      </button>
+                    </div>
+                    {latestPendingPreview.requires_high_value_confirm && (
+                      <label className="mt-2.5 flex items-center gap-2 text-[11px] text-amber-200">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(highValueChecked[latestPendingPreview.confirmation_id])}
+                          onChange={(e) =>
+                            setHighValueChecked((prev) => ({
+                              ...prev,
+                              [latestPendingPreview.confirmation_id]: e.target.checked,
+                            }))
+                          }
+                        />
+                        <span>Total is above ₹2,000. Check to confirm placing this high-value order.</span>
+                      </label>
+                    )}
+                  </div>
+                )}
                 {isLoading && (
                   <div className="flex justify-start">
                     <div className="rounded-2xl border border-zinc-800 bg-zinc-900/60 px-4 py-2.5 text-xs text-zinc-400">

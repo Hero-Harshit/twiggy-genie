@@ -3,7 +3,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { buildGenieSystemPrompt } from '@twiggy/core';
 import { getRequestToken, handleRouteError, requireAuthenticatedUser } from '@/lib/auth';
-import { resolveChatModel } from '@/lib/llm';
+import { resolveChatModel, resolveFallbackModel } from '@/lib/llm';
 import { getService } from '@/lib/service';
 
 export const runtime = 'nodejs';
@@ -100,6 +100,43 @@ function compactToolResultForLlm(toolName: string, parsed: unknown): unknown {
       totalDishes: allDishes.length,
       safeCount: safeDishes.length,
       dishes: picked,
+    };
+  }
+
+  if (toolName === 'view_cart' && Array.isArray(obj.items)) {
+    const rest = obj.restaurant as Record<string, unknown> | null;
+    return {
+      restaurant: rest ? { id: rest.id, name: rest.name, open: rest.isOpen } : null,
+      items: (obj.items as Array<Record<string, unknown>>).map((i) => ({
+        id: i.dishId,
+        name: i.name,
+        qty: i.quantity,
+        price: i.unitPrice,
+        lineTotal: i.lineTotal,
+        ...(i.safeForUser === false ? { blocked: i.blockedReasons } : {}),
+      })),
+      subtotal: obj.subtotal,
+      etaMin: obj.estimatedEtaMinutes,
+      above2000: obj.exceedsHighValueThreshold,
+    };
+  }
+
+  if (toolName === 'preview_order' && Array.isArray(obj.items)) {
+    const rest = obj.restaurant as Record<string, unknown> | null;
+    return {
+      confirmation_id: obj.confirmation_id,
+      expires_at: obj.expires_at,
+      restaurant: rest ? { id: rest.id, name: rest.name } : null,
+      items: (obj.items as Array<Record<string, unknown>>).map((i) => ({
+        id: i.dishId,
+        name: i.name,
+        qty: i.quantity,
+        lineTotal: i.lineTotal,
+      })),
+      total_amount: obj.total_amount,
+      delivery_address: obj.delivery_address,
+      estimated_eta_minutes: obj.estimated_eta_minutes,
+      requires_high_value_confirm: obj.requires_high_value_confirm,
     };
   }
 
@@ -211,34 +248,46 @@ export async function POST(req: Request) {
 
     // Keep only the last 8 messages to avoid ballooning TPM across multi-turn chats.
     const recentMessages = (body.messages ?? []).slice(-8);
-
-    const result = streamText({
-      model,
-      system: buildGenieSystemPrompt({
-        name: user.name,
-        city: user.city,
-        address: user.address,
-        diet: user.diet,
-        allergens: user.allergens,
-        budget: user.budget,
-        memorySummary,
-      }),
-      messages: recentMessages,
-      tools: aiTools,
-      maxSteps: 6,
-      maxTokens: 600,
-      maxRetries: 0, // handled cleanly by createRateLimitRetryFetch() with exact Retry-After wait
-      onError: ({ error }) => {
-        console.error('[chat:stream:error]', error);
-        void closeClient();
-      },
-      onFinish: async ({ finishReason, usage }) => {
-        console.log(
-          `[chat:finish] reason=${finishReason} promptTokens=${usage?.promptTokens ?? 0} completionTokens=${usage?.completionTokens ?? 0}`,
-        );
-        await closeClient();
-      },
+    const systemPrompt = buildGenieSystemPrompt({
+      name: user.name,
+      city: user.city,
+      address: user.address,
+      diet: user.diet,
+      allergens: user.allergens,
+      budget: user.budget,
+      memorySummary,
     });
+
+    const runStream = (activeModel: typeof model, isFallback = false) =>
+      streamText({
+        model: activeModel,
+        system: systemPrompt,
+        messages: recentMessages,
+        tools: aiTools,
+        maxSteps: 6,
+        maxTokens: 600,
+        maxRetries: 0, // handled cleanly by createRateLimitRetryFetch() with exact Retry-After wait
+        onError: ({ error }) => {
+          console.error(`[chat:stream:error${isFallback ? ':fallback' : ''}]`, error);
+          void closeClient();
+        },
+        onFinish: async ({ finishReason, usage }) => {
+          console.log(
+            `[chat:finish${isFallback ? ':fallback' : ''}] reason=${finishReason} promptTokens=${usage?.promptTokens ?? 0} completionTokens=${usage?.completionTokens ?? 0}`,
+          );
+          await closeClient();
+        },
+      });
+
+    let result;
+    try {
+      result = runStream(model);
+    } catch (primaryErr) {
+      const fallbackModel = resolveFallbackModel();
+      if (!fallbackModel) throw primaryErr;
+      console.warn('[chat:fallback] switching to FALLBACK_LLM_MODEL after primary init error:', primaryErr);
+      result = runStream(fallbackModel, true);
+    }
 
     return result.toDataStreamResponse({
       getErrorMessage: (err) => {
