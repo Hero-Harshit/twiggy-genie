@@ -8,6 +8,42 @@ import { createThoughtSignatureFetch } from './google-fetch';
  *  - LLM_PROVIDER=google (default) with GOOGLE_GENERATIVE_AI_API_KEY
  *  - LLM_PROVIDER=openai or openai-compatible (Groq, OpenRouter, etc.) with OPENAI_API_KEY (+ optional OPENAI_BASE_URL)
  */
+/**
+ * Retries transient 429 TPM rate-limit responses (e.g. Groq free tier 8,000 TPM)
+ * by honoring the provider's Retry-After / "try again in Xs" hint up to 2 times.
+ */
+function createRateLimitRetryFetch(): typeof fetch {
+  return async (input, init) => {
+    const maxAttempts = 3;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      const res = await fetch(input, init);
+      if (res.status !== 429 || attempt === maxAttempts) {
+        return res;
+      }
+      const cloned = res.clone();
+      const bodyText = await cloned.text().catch(() => '');
+      // Do not retry daily quota exhaustion (RPD)
+      if (/per day|rpd/i.test(bodyText)) {
+        return res;
+      }
+      let waitMs = 2500 * attempt;
+      const retryHeader = res.headers.get('retry-after');
+      if (retryHeader && Number.isFinite(Number(retryHeader))) {
+        waitMs = Math.ceil(Number(retryHeader) * 1000) + 400;
+      } else {
+        const matchSec = bodyText.match(/try again in\s+([\d.]+)\s*s\b/i);
+        const matchMs = bodyText.match(/try again in\s+([\d.]+)\s*ms\b/i);
+        if (matchSec?.[1]) waitMs = Math.ceil(Number(matchSec[1]) * 1000) + 500;
+        else if (matchMs?.[1]) waitMs = Math.ceil(Number(matchMs[1])) + 500;
+      }
+      waitMs = Math.min(waitMs, 20_000);
+      console.log(`[llm:retry] 429 TPM limit hit (attempt ${attempt}/${maxAttempts}), waiting ${waitMs}ms...`);
+      await new Promise((r) => setTimeout(r, waitMs));
+    }
+    return fetch(input, init);
+  };
+}
+
 export function resolveChatModel() {
   const provider = (process.env.LLM_PROVIDER ?? 'google').toLowerCase();
   const modelId = process.env.LLM_MODEL?.trim();
@@ -37,6 +73,7 @@ export function resolveChatModel() {
   const openai = createOpenAI({
     apiKey,
     baseURL: process.env.OPENAI_BASE_URL || undefined,
+    fetch: createRateLimitRetryFetch(),
   });
   return openai(modelId);
 }

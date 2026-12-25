@@ -2,6 +2,8 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { useChat } from 'ai/react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -224,7 +226,10 @@ export function GenieApp() {
 
   const { messages, input, setInput, handleInputChange, handleSubmit, isLoading, append, error: chatError } = useChat({
     api: '/api/chat',
-    maxSteps: 8,
+    maxSteps: 6,
+    onError: (err) => {
+      console.error('[Genie chat error]', err);
+    },
     onFinish: (message) => {
       refreshCart();
       refreshOrders();
@@ -685,7 +690,41 @@ export function GenieApp() {
                         </div>
                       )}
                       {m.content && (
-                        <div className="whitespace-pre-wrap">{m.content}</div>
+                        m.role === 'assistant' ? (
+                          <div className="space-y-2 whitespace-normal text-sm leading-relaxed text-zinc-100">
+                            <ReactMarkdown
+                              remarkPlugins={[remarkGfm]}
+                              components={{
+                                p: ({ children }) => <p className="leading-relaxed">{children}</p>,
+                                strong: ({ children }) => <strong className="font-semibold text-white">{children}</strong>,
+                                ul: ({ children }) => <ul className="list-disc space-y-1 pl-5">{children}</ul>,
+                                ol: ({ children }) => <ol className="list-decimal space-y-1 pl-5">{children}</ol>,
+                                li: ({ children }) => <li>{children}</li>,
+                                h1: ({ children }) => <h1 className="text-base font-bold text-white">{children}</h1>,
+                                h2: ({ children }) => <h2 className="text-sm font-bold text-white">{children}</h2>,
+                                h3: ({ children }) => <h3 className="text-sm font-semibold text-white">{children}</h3>,
+                                code: ({ children }) => (
+                                  <code className="rounded bg-zinc-800 px-1 py-0.5 font-mono text-xs text-orange-300">
+                                    {children}
+                                  </code>
+                                ),
+                                table: ({ children }) => (
+                                  <div className="my-2 overflow-x-auto rounded-lg border border-zinc-700/80 bg-zinc-950/50">
+                                    <table className="w-full min-w-[420px] border-collapse text-left text-xs">{children}</table>
+                                  </div>
+                                ),
+                                thead: ({ children }) => <thead className="bg-zinc-800/90 text-zinc-100">{children}</thead>,
+                                tr: ({ children }) => <tr className="border-b border-zinc-800/80 last:border-b-0">{children}</tr>,
+                                th: ({ children }) => <th className="whitespace-nowrap px-3 py-2 font-semibold">{children}</th>,
+                                td: ({ children }) => <td className="px-3 py-2 text-zinc-200">{children}</td>,
+                              }}
+                            >
+                              {m.content}
+                            </ReactMarkdown>
+                          </div>
+                        ) : (
+                          <div className="whitespace-pre-wrap">{m.content}</div>
+                        )
                       )}
                     </div>
                   </div>
