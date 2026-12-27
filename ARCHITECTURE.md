@@ -43,6 +43,22 @@ flowchart LR
   Guard --> DB
 ```
 
+## Data model
+
+- `users` & `sessions`: email/password (scrypt-hashed) or ephemeral eval accounts, city/lat/lng, diet, normalized allergens, budget, and SHA-256-hashed opaque Bearer tokens.
+- `restaurants` (`R001` to `R120`) & `dishes` (`D0001` to `D3000`): exact seeded IDs with `veg_type`, `jain_friendly`, `spice_level` (0 to 5), `allergens`, `price`, `prep_minutes`, and `is_open`.
+- `cart_items`: per-user cart scoped to one restaurant with unique `(user_id, dish_id)`.
+- `order_confirmations`: single-use confirmation IDs with `cart_hash`, `total_amount`, `requires_high_value_confirm`, `expires_at` (5 min), and `used_at`.
+- `orders` & `order_items`: immutable order snapshot linked to `user_id` with simulated lifecycle status.
+- `group_orders`, `group_order_members`, & `group_order_items`: collaborative share-link rooms enforcing strictest diet and union of allergens across members.
+
+## Trade-offs
+
+- **Stateless Streamable HTTP `/mcp`**: chosen over stateful in-memory MCP sessions so Vercel serverless functions scale cleanly with zero dropped sessions.
+- **Deterministic time-based order simulator**: computes status from elapsed time since `placed_at` instead of background `setInterval` timers, which do not survive serverless cold starts.
+- **In-memory sliding-window rate limiter**: avoids adding Redis/Upstash infrastructure while protecting `/api/eval/token` and auth routes on warm instances.
+- **Compact LLM tool payloads**: shrinks `search_restaurants`, `get_menu`, `view_cart`, and `preview_order` only inside `/api/chat` (and evals) to cut token usage ~50% while keeping full typed `/mcp` `outputSchema` intact for external clients.
+
 ## Security & Design Boundaries
 
 1. **Same `/mcp` endpoint for everyone**: External assistants, automated evals, and Genie's web chat all authenticate with `Authorization: Bearer <token>` and hit the exact same `/mcp` Streamable HTTP route.

@@ -37,6 +37,17 @@ Open **Safety Lab** in the header and click **Run Live Red-Team Suite** to fire 
 
 ![Group order share page enforcing combined guardrails](./docs/group-order-screenshot.png)
 
+## Feature status
+
+- Mandatory (M1 to M6): All complete and verified live (auth and profiles, Commerce API with ETA and simulator, remote `/mcp` with typed schemas and confirmation IDs, Genie multi-turn agent, code-level guardrails, 25-intent M6 eval at 24/25 with 0 safety violations).
+- Good to have (G1 to G3): Streaming replies with collapsible tool-call traces, recent-order preference memory, and live SSE order tracking in both chat and sidebar.
+- Bonus: Voice ordering (in and out), Hinglish support (with 5 eval intents), time-of-day and weather chips (Open-Meteo), shared Group Orders (`/group/[code]`), Restaurant Browser tab, 1-click Copy MCP Config modal, and live Safety Lab (`/safety`).
+
+## AI usage log
+
+- Used Antigravity (AI coding assistant) for monorepo scaffolding, Drizzle schema generation, guardrail tests, UI components, and debugging (including `thought_signature` handling for Gemini and Groq TPM payload compaction).
+- Reviewed, tested, and verified all core flows end-to-end against live Supabase Postgres and Vercel production (`54/54` adversarial checks, `23/23` CLI guardrails, `10/10` Safety Lab, `24/25` M6 eval).
+
 ## Running locally
 
 1. Install packages:
